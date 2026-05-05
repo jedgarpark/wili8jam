@@ -289,6 +289,42 @@ void input_gamepad_report(const uint8_t *report, uint16_t len, int player) {
     if (face_buttons & 0x02) key_set(key_state, vk[5]); else key_clear(key_state, vk[5]);
 }
 
+// --- DragonRise / Manta 0x081F:0xE401 ---
+//
+// Confirmed report layout (via manta_diag.p8):
+//   Byte 0: X axis  (d-pad horiz: 0=left, 0x7F=center, 0xFF=right)
+//   Byte 1: Y axis  (d-pad vert:  0=up,   0x7F=center, 0xFF=down)
+//   Bytes 2-4: extra axes (Z, Rz, slider — all ignored)
+//   Byte 5: bits 0-3 = hat switch (0xF=neutral), bits 4-7 = face buttons
+//     bit 5 (0x20): A face button (East)  → PICO-8 O (btn 4)
+//     bit 6 (0x40): B face button (South) → PICO-8 X (btn 5)
+
+void input_manta_report(const uint8_t *report, uint16_t len, int player) {
+    if (len < 6) return;
+    if (player < 0 || player > 1) return;
+
+    const uint8_t *vk = gamepad_vkeys[player];
+
+    uint8_t x_axis   = report[0];
+    uint8_t y_axis   = report[1];
+    uint8_t face_btn = report[5];
+
+    // D-pad from axis values (dead zone: 64-192 = center)
+    bool left  = (x_axis < 64);
+    bool right = (x_axis > 192);
+    bool up    = (y_axis < 64);
+    bool down  = (y_axis > 192);
+
+    if (left)  key_set(key_state, vk[0]); else key_clear(key_state, vk[0]);
+    if (right) key_set(key_state, vk[1]); else key_clear(key_state, vk[1]);
+    if (up)    key_set(key_state, vk[2]); else key_clear(key_state, vk[2]);
+    if (down)  key_set(key_state, vk[3]); else key_clear(key_state, vk[3]);
+
+    // A (East) → O (btn 4), B (South) → X (btn 5)
+    if (face_btn & 0x20) key_set(key_state, vk[4]); else key_clear(key_state, vk[4]);
+    if (face_btn & 0x40) key_set(key_state, vk[5]); else key_clear(key_state, vk[5]);
+}
+
 // --- DualSense / DualShock ---
 
 #define DS_STICK_DEADZONE 64  // dead zone around center (128 +/- 64)

@@ -783,6 +783,8 @@ int main() {
             tuh_vid_pid_get(dev_addr, &vid, &pid);
             if (vid == SONY_VID)
                 input_dualsense_report(report, len, player, pid);
+            else if (vid == MANTA_VID && pid == MANTA_PID)
+                input_manta_report(report, len, player);
             else
                 input_gamepad_report(report, len, player);
         });

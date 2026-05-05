@@ -46,6 +46,13 @@ void input_mouse_update(int32_t dx, int32_t dy, int32_t wheel, uint8_t buttons);
 // player: 0 or 1 (maps to PICO-8 player index)
 void input_gamepad_report(const uint8_t *report, uint16_t len, int player);
 
+// DragonRise / Manta generic USB gamepad (VID 0x081F, PID 0xE401).
+// Report: [x_axis, y_axis, z, rz, slider, hat+face_btns, ...]
+// Face buttons are in byte 5: bit 5 = A/O, bit 6 = B/X.
+#define MANTA_VID 0x081F
+#define MANTA_PID 0xE401
+void input_manta_report(const uint8_t *report, uint16_t len, int player);
+
 // DualSense/DualShock report (Sony controllers via HID)
 // Raw report from controller callback; pid used to select byte offsets
 void input_dualsense_report(const uint8_t *report, uint16_t len, int player, uint16_t pid);
