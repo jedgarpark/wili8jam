@@ -184,3 +184,8 @@ The bit reader is LSB-first within each byte throughout.
 | Compound assignment RHS includes `;` | `')' expected near ';'` (e.g. `a+=1; b=2` → `a = a + (1;)`) | `find_rhs_end()` in `p8_preprocess.c`: stop at `;` at depth 0 |
 | API functions reject float args | `bad argument #N to 'sub' (number has no integer representation)` | `p8_api.c`: switch `luaL_checkinteger`/`luaL_optinteger` → `luaL_checknumber`/`luaL_optnumber` for `cls`, `color`, `print`, `add`, `deli`, `sub`, `chr`, `ord`, `stat`, `menuitem` |
 | `print` rejects nil x/y | `bad argument #3 to 'print' (number expected, got nil)` | `p8_print()`: use `luaL_optnumber` with cursor position as default so nil args fall back gracefully |
+| `if expr do` (no parens) | `'then' expected near 'do'` | `transform_line_content()`: detect `if`/`elseif` followed by condition without parens ending in bare `do`, rewrite to `then` |
+| `&=` / `\|=` compound ops | `syntax error near '&'` | `find_compound_op()`: added `&=` and `\|=` to compound assignment operator table |
+| PICO-8 string escapes (`\#`, `\^X`, etc.) | `invalid escape sequence near '"\#'` | `transform_chars()`: drop backslash for escape sequences not valid in Lua 5.4 |
+| `dset` rejects missing value arg | `bad argument #2 to 'dset' (number expected, got no value)` | `p8_dset()`: `luaL_checknumber` → `luaL_optnumber` with default 0.0 |
+| `unpack` not defined | `attempt to call a nil value (global 'unpack')` | `p8_api_register()`: add `unpack = table.unpack` compat shim (Lua 5.1 global removed in 5.4) |

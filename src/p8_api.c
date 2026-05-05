@@ -1752,7 +1752,7 @@ static int p8_dget(lua_State *L) {
 
 static int p8_dset(lua_State *L) {
     int i = (int)luaL_checknumber(L, 1);
-    float v = (float)luaL_checknumber(L, 2);
+    float v = (float)luaL_optnumber(L, 2, 0.0);
     if (i >= 0 && i < 64 && p8_cartdata_open) {
         p8_cartdata[i] = v;
         cartdata_save();
@@ -1972,6 +1972,9 @@ void p8_register_api(lua_State *L) {
         "  end "
         "end"
     );
+
+    // Lua 5.1 compat: PICO-8 uses the global 'unpack'; Lua 5.4 moved it to table.unpack
+    luaL_dostring(L, "unpack = table.unpack");
 }
 
 // ============================================================

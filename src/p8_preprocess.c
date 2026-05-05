@@ -236,10 +236,11 @@ char *p8_preprocess(const char *src, size_t src_len, size_t *out_len) {
                 }
             }
 
-            /* Look for "if" keyword */
-            if (match_keyword(out.data, i, out.len, "if")) {
+            /* Look for "if" or "elseif" keyword */
+            if (match_keyword(out.data, i, out.len, "if") ||
+                match_keyword(out.data, i, out.len, "elseif")) {
                 size_t if_pos = i;
-                i += 2;
+                i += match_keyword(out.data, i, out.len, "if") ? 2 : 6;
                 /* Skip to opening paren */
                 size_t p = skip_ws(out.data, i, out.len);
                 /* Skip newlines too */
@@ -624,8 +625,10 @@ static size_t find_compound_op(const char *line, size_t len,
             return i;
         }
 
-        /* Check single-char compound ops: += -= *= /= %= \= */
+        /* Check single-char compound ops: += -= *= /= %= \= &= |= */
         if (i + 1 < len && line[i+1] == '=') {
+            if (c == '&') { *op_str = "&"; *op_total_len = 2; return i; }
+            if (c == '|') { *op_str = "|"; *op_total_len = 2; return i; }
             if (c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '\\') {
                 if (c == '\\')
                     *op_str = "//";  /* PICO-8 \ → Lua 5.4 // */
@@ -900,11 +903,21 @@ static bool transform_chars(buf_t *out, const char *line, size_t len,
                             continue;
                         }
                     }
-                    /* Regular escape — copy both chars */
-                    buf_putc(out, line[i]);
-                    buf_putc(out, line[i+1]);
-                    i += 2;
-                    continue;
+                    /* For valid Lua escape chars, copy as-is.
+                       For PICO-8-only escapes (\# \* \- \+ etc.) drop the
+                       backslash — Lua would reject them as invalid sequences. */
+                    {
+                        char ec = line[i+1];
+                        bool lua_esc = (ec=='a'||ec=='b'||ec=='f'||ec=='n'||
+                                        ec=='r'||ec=='t'||ec=='v'||ec=='\\'||
+                                        ec=='"'||ec=='\''||ec=='\n'||ec=='\r'||
+                                        ec=='z'||ec=='x'||ec=='u'||
+                                        (ec>='0'&&ec<='9'));
+                        if (lua_esc) buf_putc(out, line[i]); /* keep backslash */
+                        buf_putc(out, line[i+1]);
+                        i += 2;
+                        continue;
+                    }
                 }
                 if (line[i] == q) {
                     buf_putc(out, line[i]);
@@ -1141,6 +1154,81 @@ static bool transform_line_content(buf_t *out, const char *line, size_t len,
         return true;
     if (try_short_form(out, line, len, "while", "do", "end", in_long, long_level))
         return true;
+
+    /* PICO-8: "elseif (cond) do" → "elseif cond then" (block form, no end added) */
+    {
+        size_t ei = skip_ws(line, 0, len);
+        if (match_keyword(line, ei, len, "elseif")) {
+            size_t after_kw = ei + 6;
+            size_t ps = skip_ws(line, after_kw, len);
+            if (ps < len && line[ps] == '(') {
+                size_t pe = find_close_paren(line, ps, len);
+                if (pe < len) {
+                    size_t after_pe = skip_ws(line, pe + 1, len);
+                    if (match_keyword(line, after_pe, len, "do")) {
+                        buf_append(out, line, ei);
+                        buf_puts(out, "elseif ");
+                        transform_chars(out, line + ps + 1, pe - ps - 1, in_long, long_level);
+                        buf_puts(out, " then");
+                        size_t after_do = after_pe + 2;
+                        if (after_do < len)
+                            buf_append(out, line + after_do, len - after_do);
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+
+    /* PICO-8: "if expr do" / "elseif expr do" without parens → replace "do" with "then".
+     * The paren form is handled above. This handles e.g.:
+     *   if self.objects[i].dead do ... end */
+    {
+        size_t wi = skip_ws(line, 0, len);
+        bool is_kw_if     = match_keyword(line, wi, len, "if");
+        bool is_kw_elseif = !is_kw_if && match_keyword(line, wi, len, "elseif");
+        if (is_kw_if || is_kw_elseif) {
+            size_t kw_end = wi + (is_kw_elseif ? 6 : 2);
+            size_t cond_start = skip_ws(line, kw_end, len);
+            /* Only no-paren form — paren form already handled */
+            if (cond_start < len && line[cond_start] != '(') {
+                /* Find depth-0 "do" that is the last meaningful token on the line */
+                size_t cmt = find_comment_start(line, len);
+                size_t do_pos = len;
+                size_t j = cond_start;
+                int d = 0;
+                while (j < cmt) {
+                    char c = line[j];
+                    if (c == '"' || c == '\'') { j = skip_string(line, j, cmt); continue; }
+                    if (c == '(') { d++; j++; continue; }
+                    if (c == ')') { if (d > 0) d--; j++; continue; }
+                    if (d == 0 && match_keyword(line, j, cmt, "do")) {
+                        /* Only accept if nothing follows except whitespace */
+                        size_t after = skip_ws(line, j + 2, cmt);
+                        if (after >= cmt) { do_pos = j; break; }
+                        j += 2; continue;
+                    }
+                    j++;
+                }
+                if (do_pos < len) {
+                    /* Trim trailing whitespace off condition */
+                    size_t cond_end = do_pos;
+                    while (cond_end > cond_start &&
+                           (line[cond_end-1] == ' ' || line[cond_end-1] == '\t'))
+                        cond_end--;
+                    buf_append(out, line, wi);
+                    buf_append(out, line + wi, kw_end - wi);
+                    buf_putc(out, ' ');
+                    transform_chars(out, line + cond_start, cond_end - cond_start,
+                                    in_long, long_level);
+                    buf_puts(out, " then");
+                    if (do_pos + 2 < len)
+                        buf_append(out, line + do_pos + 2, len - do_pos - 2);
+                    return true;
+                }
+            }
+        }
+    }
 
     /* Check for compound assignment (line-level, before char-by-char) */
     {
